@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kontrola vstupenek</title>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<style>
+ body{margin:0;font:16px system-ui,-apple-system,sans-serif;background:#15151e;color:#fff;text-align:center}
+ .flag{height:12px;background:repeating-linear-gradient(90deg,#111 0 12px,#fff 12px 24px)}
+ h1{margin:0;padding:12px;background:#e10600;font:900 italic 20px system-ui}
+ .box{padding:14px;max-width:480px;margin:auto}
+ .cam{position:relative} video{width:100%;border-radius:12px;background:#000;max-height:55vh;object-fit:cover;display:block}
+ .aim{position:absolute;left:50%;top:50%;width:62%;aspect-ratio:1;transform:translate(-50%,-50%);border:3px solid #e10600;border-radius:14px;box-shadow:0 0 0 999px #0006;pointer-events:none}
+ input{font:inherit;padding:12px;border-radius:10px;border:0;width:100%;box-sizing:border-box;margin:6px 0;text-transform:uppercase}
+ button,label.btn{display:block;width:100%;box-sizing:border-box;font:600 16px system-ui;padding:13px;border:0;border-radius:10px;margin:6px 0;background:#fff;color:#111;cursor:pointer}
+ #res{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;font-weight:800;padding:20px}
+ #res.ok{display:flex;background:#1a9e4b} #res.bad{display:flex;background:#c81d25}
+ #res .big{font-size:64px} #res .msg{font-size:34px;margin:8px 0} #res .sub{font-size:22px;font-weight:600}
+ .muted{color:#aaa;font-size:13px}
+</style></head><body>
+<div class="flag"></div><h1>KONTROLA VSTUPENEK</h1><div class="flag"></div>
+<div class="box" id="login">
+ <p>Zadej PIN pořadatele</p>
+ <input id="pin" type="password" inputmode="numeric" placeholder="PIN">
+ <button id="pinGo">Pokračovat</button>
+</div>
+<div class="box" id="scan" hidden>
+ <div class="cam" id="cam" hidden><video id="v" playsinline muted autoplay></video><div class="aim"></div></div>
+ <button id="camBtn">📷 Zapnout kameru</button>
+ <label class="btn">📸 Vyfotit QR kód<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+ <input id="manual" placeholder="nebo zadej kód ručně (např. 2601-1-A3F9C)">
+ <button id="manGo">Ověřit kód</button>
+ <p class="muted" id="status">Připraveno</p>
+</div>
+<div id="res" onclick="hideRes()"><div class="big" id="rIcon"></div><div class="msg" id="rMsg"></div><div class="sub" id="rSub"></div><p class="muted" style="color:#fff9">ťukni pro další</p></div>
+<canvas id="c" hidden></canvas>
+<script>
+const $=id=>document.getElementById(id);let pin=localStorage.getItem("pin")||"",busy=false,last="",lastT=0;
+const run=window.google&&google.script?google.script.run:null;
+const API="https://script.google.com/macros/s/AKfycbygDjhWJQnq3aBTryLTiO1D39kjzl6AtXwIg8l_WQYoaIRHO7pTqdgHq1TuM9lz5oMu_w/exec";
+function api(code){if(!run)return fetch(API,{method:"POST",body:JSON.stringify({api:"checkin",code,pin})}).then(r=>r.json());
+ return new Promise((ok,bad)=>run.withSuccessHandler(ok).withFailureHandler(e=>bad(e.message||e)).checkIn(code,pin))}
+function show(r){$("res").className=r.ok?"ok":"bad";$("rIcon").textContent=r.ok?"✅":"❌";$("rMsg").textContent=r.msg;
+ $("rSub").textContent=[r.name,r.where].filter(Boolean).join(" · ");if(navigator.vibrate)navigator.vibrate(r.ok?100:[200,100,200]);
+ if(r.msg=="Špatný PIN"){localStorage.removeItem("pin");setTimeout(()=>location.reload(),1500)}}
+function hideRes(){$("res").className="";busy=false}
+async function check(code){code=(code||"").trim().toUpperCase();if(!code||busy)return;
+ if(code==last&&Date.now()-lastT<4000)return;last=code;lastT=Date.now();busy=true;$("status").textContent="Ověřuji "+code+"…";
+ try{show(await api(code))}catch(e){show({ok:false,msg:"Chyba spojení",name:String(e)})}$("status").textContent="Připraveno"}
+const C=$("c"),X=C.getContext("2d",{willReadFrequently:true});
+const BD=("BarcodeDetector" in window)?new BarcodeDetector({formats:["qr_code"]}):null;
+const ZH=window.ZXing?new Map([[ZXing.DecodeHintType.TRY_HARDER,true]]):null;
+// draw the central square of the source, scaled to max px
+function grab(src,sw,sh,frac,max){const side=Math.min(sw,sh)*frac,sx=(sw-side)/2,sy=(sh-side)/2,o=Math.round(Math.min(max,side));
+ C.width=o;C.height=o;X.drawImage(src,sx,sy,side,side,0,0,o,o);return X.getImageData(0,0,o,o)}
+function viaJsQR(d){const q=jsQR(d.data,d.width,d.height,{inversionAttempts:"attemptBoth"});return q&&q.data}
+function viaZX(d){if(!ZH)return null;const n=d.width*d.height,L=new Uint8ClampedArray(n),a=d.data;
+ for(let i=0;i<n;i++)L[i]=(a[i*4]*77+a[i*4+1]*150+a[i*4+2]*29)>>8;
+ try{return new ZXing.QRCodeReader().decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.RGBLuminanceSource(L,d.width,d.height))),ZH).getText()}catch(e){return null}}
+async function viaBD(src){if(!BD)return null;try{const r=await BD.detect(src);return r.length?r[0].rawValue:null}catch(e){return null}}
+async function decodeAny(src,sw,sh){let t=await viaBD(src);if(t)return t;
+ for(const [f,m] of [[0.7,700],[1,900],[0.45,600]]){const d=grab(src,sw,sh,f,m);t=viaZX(d)||viaJsQR(d);if(t)return t}return null}
+$("pinGo").onclick=()=>{pin=$("pin").value.trim();if(!pin)return;localStorage.setItem("pin",pin);$("login").hidden=true;$("scan").hidden=false};
+if(pin){$("login").hidden=true;$("scan").hidden=false}
+$("manGo").onclick=()=>check($("manual").value);
+$("photo").onchange=async e=>{const f=e.target.files[0];if(!f)return;$("status").textContent="Čtu fotku…";
+ const im=await createImageBitmap(f);const t=await decodeAny(im,im.width,im.height);e.target.value="";$("status").textContent="Připraveno";
+ if(t)check(t);else show({ok:false,msg:"QR nenalezen",name:"zkus to znovu blíž a bez odlesku"})};
+$("camBtn").onclick=async()=>{try{const st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
+ const v=$("v");v.srcObject=st;$("cam").hidden=false;await v.play();$("camBtn").hidden=true;$("status").textContent="Namiř QR kód do červeného čtverce";
+ let k=0;(async function loop(){if(v.videoWidth&&!busy){let t=await viaBD(v);
+  if(!t){const d=grab(v,v.videoWidth,v.videoHeight,0.65,640);t=(k++%2?viaJsQR(d):viaZX(d))}
+  if(t)check(t)}setTimeout(loop,120)})()}
+ catch(e){$("status").textContent="Kamera tady nejde zapnout – použij „Vyfotit QR kód“."}};
+</script></body></html>
